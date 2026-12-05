@@ -3,7 +3,7 @@ import { Link, Navigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../context/AuthContext";
 import { BookMarkIcon, GoogleLogo } from "../components/Icons";
-import { ThemePicker } from "../components/ThemePicker";
+import { usePageTitle } from "../hooks/usePageTitle";
 
 export function AuthPage() {
   const { user } = useAuth();
@@ -13,6 +13,8 @@ export function AuthPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+
+  usePageTitle(mode === "signin" ? "Sign in" : "Create account");
 
   if (user) return <Navigate to="/dashboard" replace />;
 
@@ -57,8 +59,8 @@ export function AuthPage() {
 
   return (
     <div className="min-h-screen bg-[var(--page-bg)] text-[var(--text-primary)] grid grid-cols-1 lg:grid-cols-12">
-      <div className="order-2 lg:order-1 lg:col-span-7 border-b lg:border-b-0 lg:border-r border-[var(--border)] p-6 sm:p-12 lg:p-16 flex flex-col justify-between">
-        <div className="flex items-center gap-3">
+      <div className="relative order-2 lg:order-1 lg:col-span-7 overflow-hidden border-b lg:border-b-0 lg:border-r border-[var(--border)] bg-[var(--page-bg)] p-6 sm:p-12 lg:p-16 flex flex-col justify-between">
+        <div className="relative flex items-center gap-3">
           <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[var(--strong-bg)] text-[var(--strong-fg)]">
             <BookMarkIcon className="h-4 w-4" />
           </div>
@@ -68,12 +70,9 @@ export function AuthPage() {
         </div>
 
         <div className="my-12 lg:my-0 max-w-2xl space-y-6">
-          <p className="font-sans text-xs uppercase tracking-[0.18em] text-[var(--text-muted)]">
-            Focused Study Environment
-          </p>
-          <h1 className="text-4xl sm:text-5xl font-medium tracking-tight leading-[1.08] text-[var(--text-primary)]">
+          <h1 className="text-4xl sm:text-5xl font-bold tracking-tight leading-[1.08] text-[var(--text-primary)]">
             Turn any YouTube playlist into a{" "}
-            <span className="italic font-normal">structured</span> course.
+            <span className="text-[#ff385c]">learning adventure.</span>
           </h1>
           <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
             Paste a playlist link to index every lecture, track exact playback progress across sessions, and write timestamped Markdown notes without algorithmic feeds competing for your attention.
@@ -111,18 +110,10 @@ export function AuthPage() {
 
       <div className="order-1 lg:order-2 lg:col-span-5 bg-[var(--surface)] p-6 sm:p-12 lg:p-16 flex items-center justify-center">
         <div className="w-full max-w-md space-y-6">
-          <div className="flex justify-end">
-            <ThemePicker />
-          </div>
           <div>
             <h2 className="text-2xl font-medium text-[var(--text-primary)]">
               {mode === "signin" ? "Sign in to your library" : "Create your account"}
             </h2>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">
-              {mode === "signin"
-                ? "Continue where you left off."
-                : "Sync courses, progress, and notes across devices."}
-            </p>
           </div>
 
           <div className="grid grid-cols-2 rounded-md border border-[var(--border)] bg-[var(--page-bg)] p-1 gap-1">

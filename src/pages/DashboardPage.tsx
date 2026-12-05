@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
+import { importPlaylist } from "../lib/importPlaylist";
 import { useAuth } from "../context/AuthContext";
 import { formatDuration } from "../lib/format";
 import {
@@ -12,9 +13,9 @@ import {
   SearchIcon,
   TrashIcon,
 } from "../components/Icons";
-import { DashboardSkeleton } from "../components/Skeleton";
-import { ThemePicker } from "../components/ThemePicker";
+import { DashboardSkeleton, SkeletonBlock } from "../components/Skeleton";
 import type { DashboardCourse } from "../types";
+import { usePageTitle } from "../hooks/usePageTitle";
 
 function getPlaylistId(value: string) {
   const trimmed = value.trim();
@@ -42,6 +43,7 @@ function getPlaylistId(value: string) {
 export function DashboardPage() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  usePageTitle("Your Courses");
 
   const [courses, setCourses] = useState<DashboardCourse[]>([]);
   const [loading, setLoading] = useState(true);
@@ -51,10 +53,18 @@ export function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const importDialogRef = useRef<HTMLDialogElement>(null);
   const playlistInputRef = useRef<HTMLInputElement>(null);
+  const sortMenuRef = useRef<HTMLDivElement>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<"recent" | "progress" | "duration">("recent");
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"grid" | "index">("grid");
+
+  const sortOptions = [
+    { value: "recent", label: "Recently added", detail: "Newest courses first" },
+    { value: "progress", label: "Most progress", detail: "Courses closest to completion" },
+    { value: "duration", label: "Longest first", detail: "Highest total watch time" },
+  ] as const;
 
   const loadCourses = async () => {
     setLoading(true);
@@ -82,6 +92,29 @@ export function DashboardPage() {
     }
   }, [isImportOpen]);
 
+  useEffect(() => {
+    if (!sortMenuOpen) return;
+
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !sortMenuRef.current?.contains(event.target)
+      ) {
+        setSortMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSortMenuOpen(false);
+    };
+
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [sortMenuOpen]);
+
   const handleImport = async (e: FormEvent) => {
     e.preventDefault();
     if (!getPlaylistId(playlistUrl)) {
@@ -92,12 +125,10 @@ export function DashboardPage() {
     setError(null);
 
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke(
-        "import-playlist",
-        { body: { playlistUrl: playlistUrl.trim(), forceSync: false } }
-      );
-      if (fnErr) throw new Error(fnErr.message);
-      if (data?.error) throw new Error(data.error);
+      const data = await importPlaylist(playlistUrl.trim(), false);
+      if (!data.courseId) {
+        throw new Error("The playlist function did not return a course ID.");
+      }
 
       setPlaylistUrl("");
       setIsImportOpen(false);
@@ -127,11 +158,20 @@ export function DashboardPage() {
   };
 
   const totalCompleted = courses.reduce(
-    (sum, c) => sum + Number(c.completed_lessons || 0),
+    (sum, c) =>
+      sum +
+      Math.min(
+        Math.max(0, Math.floor(Number(c.completed_lessons) || 0)),
+        Math.max(0, Math.floor(Number(c.video_count) || 0))
+      ),
     0
   );
   const totalWatchedSec = courses.reduce(
-    (sum, c) => sum + Number(c.watched_duration_sec || 0),
+    (sum, c) => {
+      const watchedSec = Math.max(0, Number(c.watched_duration_sec) || 0);
+      const courseDuration = Math.max(0, Number(c.total_duration_sec) || 0);
+      return sum + Math.min(watchedSec, courseDuration || watchedSec);
+    },
     0
   );
 
@@ -173,13 +213,13 @@ export function DashboardPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--page-bg)] text-[var(--text-primary)]">
-      <header className="sticky top-0 z-20 h-14 border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="w-full flex h-full items-center justify-between px-6 lg:px-10">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[var(--strong-bg)] text-[var(--strong-fg)]">
+      <header className="sticky top-0 z-20 h-20 border-b border-[var(--border)] bg-[var(--surface)]">
+        <div className="mx-auto w-full max-w-[1440px] flex h-full items-center justify-between px-5 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--strong-bg)] text-[var(--strong-fg)]">
               <BookMarkIcon className="h-3.5 w-3.5" />
             </div>
-            <span className="font-serif-display text-lg font-semibold tracking-tight">
+            <span className="font-serif-display text-xl font-bold tracking-tight">
               CourseTube
             </span>
           </div>
@@ -188,7 +228,6 @@ export function DashboardPage() {
             <span className="hidden sm:inline font-sans text-xs text-[var(--text-muted)]">
               {user?.email}
             </span>
-            <ThemePicker />
             <button
               onClick={signOut}
               className="rounded-md border border-[var(--border-control)] bg-[var(--page-bg)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-focus)] cursor-pointer"
@@ -199,49 +238,64 @@ export function DashboardPage() {
         </div>
       </header>
 
-      <main className="w-full flex-1 px-6 lg:px-10 py-8 space-y-8">
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-5 lg:px-8 py-10 space-y-12">
         {/* Top Row: Title + Ledger Stats */}
-        <section className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-[var(--border)] pb-6">
-          <div>
-            <p className="font-sans text-xs uppercase tracking-[0.16em] text-[var(--text-muted)]">
-              Study Library
-            </p>
-            <h1 className="mt-1 text-3xl sm:text-4xl font-medium tracking-tight text-[var(--text-primary)]">
-              Your Courses
-            </h1>
-          </div>
-
+        <section
+          aria-busy={loading}
+          className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-[var(--border)] pb-6"
+        >
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)]">
+            Your Courses
+          </h1>
           <div className="flex flex-wrap items-center gap-8 text-sm">
             <div>
-              <p className="font-sans text-xs uppercase tracking-widest text-[var(--text-muted)]">
-                Enrolled
+              <p className="font-sans text-sm font-medium text-[var(--text-muted)]">
+                Courses
               </p>
-              <p className="font-sans text-lg font-medium text-[var(--text-primary)]">
-                {String(courses.length).padStart(2, "0")}
-              </p>
+              <div className="font-sans text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
+                {loading ? (
+                  <SkeletonBlock className="mt-1 h-7 w-10" />
+                ) : error ? (
+                  "—"
+                ) : (
+                  courses.length
+                )}
+              </div>
             </div>
             <div>
-              <p className="font-sans text-xs uppercase tracking-widest text-[var(--text-muted)]">
-                Completed
+              <p className="font-sans text-sm font-medium text-[var(--text-muted)]">
+                Lessons completed
               </p>
-              <p className="font-sans text-lg font-medium text-[var(--text-primary)]">
-                {totalCompleted}
-              </p>
+              <div className="font-sans text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
+                {loading ? (
+                  <SkeletonBlock className="mt-1 h-7 w-12" />
+                ) : error ? (
+                  "—"
+                ) : (
+                  totalCompleted
+                )}
+              </div>
             </div>
             <div>
-              <p className="font-sans text-xs uppercase tracking-widest text-[var(--text-muted)]">
-                Watched
+              <p className="font-sans text-sm font-medium text-[var(--text-muted)]">
+                Watch time
               </p>
-              <p className="font-sans text-lg font-medium text-[var(--text-primary)]">
-                {formatDuration(totalWatchedSec)}
-              </p>
+              <div className="font-sans text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
+                {loading ? (
+                  <SkeletonBlock className="mt-1 h-7 w-16" />
+                ) : error ? (
+                  "—"
+                ) : (
+                  formatDuration(totalWatchedSec)
+                )}
+              </div>
             </div>
           </div>
         </section>
 
-        <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-5 py-4">
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-[14px] border border-[var(--border)] bg-[var(--surface-soft)] px-6 py-6">
           <div>
-            <h2 className="text-base font-medium text-[var(--text-primary)]">Add a course</h2>
+            <h2 className="text-xl font-bold text-[var(--text-primary)]">Start something new</h2>
             <p className="mt-0.5 text-sm text-[var(--text-muted)]">
               Import a YouTube playlist into your study library.
             </p>
@@ -254,7 +308,7 @@ export function DashboardPage() {
             }}
             className="rounded-md bg-[var(--accent)] px-5 py-2.5 text-sm font-medium text-[var(--strong-fg)] hover:bg-[var(--accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)] cursor-pointer"
           >
-            Add playlist
+Add a playlist
           </button>
           {error && !isImportOpen && (
             <div role="alert" className="basis-full rounded-md border border-[var(--accent)] bg-[var(--danger-soft)] px-3.5 py-2 text-sm text-[var(--danger-text)]">
@@ -290,6 +344,7 @@ export function DashboardPage() {
                 type="button"
                 onClick={() => setIsImportOpen(false)}
                 aria-label="Close import dialog"
+                data-icon-button
                 className="rounded-md p-2 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <CloseIcon className="h-4 w-4" />
@@ -356,8 +411,11 @@ export function DashboardPage() {
               <button
                 type="submit"
                 disabled={importing || !getPlaylistId(playlistUrl)}
-                className="rounded-md bg-[var(--strong-bg)] px-4 py-2.5 text-sm font-medium text-[var(--strong-fg)] hover:bg-[var(--strong-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 rounded-md bg-[var(--strong-bg)] px-4 py-2.5 text-sm font-medium text-[var(--strong-fg)] hover:bg-[var(--strong-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
               >
+                {importing && (
+                  <span className="loading-spinner" aria-hidden="true" />
+                )}
                 {importing ? "Importing playlist..." : "Confirm import"}
               </button>
             </div>
@@ -396,10 +454,7 @@ export function DashboardPage() {
 
                 <div className="min-w-0 p-5 sm:p-6 flex flex-col justify-between space-y-5">
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-sans text-xs uppercase tracking-[0.14em] text-[var(--accent)]">
-                        Continue Learning
-                      </span>
+                    <div className="flex items-center justify-end gap-2">
                       <span className="font-sans text-xs text-[var(--text-muted)]">
                         {featuredCourse.video_count} lessons
                       </span>
@@ -468,30 +523,75 @@ export function DashboardPage() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter enrolled courses..."
-                    className="w-full rounded-md border border-[var(--border-control)] bg-[var(--surface)] pl-9 pr-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-faint)] focus:border-[var(--border-focus)] focus:outline-none"
+                    className="w-full rounded-full border border-[var(--border-control)] bg-[var(--surface)] pl-10 pr-4 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-faint)] focus:border-[var(--border-focus)] focus:outline-none"
                   />
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <select
-                    value={sortBy}
-                    onChange={(e) =>
-                      setSortBy(
-                        e.target.value as "recent" | "progress" | "duration"
-                      )
-                    }
-                    className="rounded-md border border-[var(--border-control)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--border-focus)] focus:outline-none cursor-pointer"
-                  >
-                    <option value="recent">Sort: Recently Added</option>
-                    <option value="progress">Sort: Most Progress</option>
-                    <option value="duration">Sort: Longest First</option>
-                  </select>
+                  <div className="relative" ref={sortMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => setSortMenuOpen((open) => !open)}
+                      aria-haspopup="true"
+                      aria-expanded={sortMenuOpen}
+                      aria-controls="course-sort-options"
+                      className="dashboard-sort-trigger"
+                    >
+                      <span className="dashboard-sort-label">Sort by</span>
+                      <span className="dashboard-sort-value">
+                        {sortOptions.find((option) => option.value === sortBy)?.label}
+                      </span>
+                      <span
+                        className={
+                          "dashboard-sort-chevron " +
+                          (sortMenuOpen ? "is-open" : "")
+                        }
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {sortMenuOpen && (
+                      <div
+                        id="course-sort-options"
+                        className="dashboard-sort-menu"
+                        role="group"
+                        aria-label="Sort courses"
+                      >
+                        {sortOptions.map((option) => (
+                          <button
+                            key={option.value}
+                            type="button"
+                            aria-pressed={sortBy === option.value}
+                            onClick={() => {
+                              setSortBy(option.value);
+                              setSortMenuOpen(false);
+                            }}
+                            className={
+                              "dashboard-sort-option " +
+                              (sortBy === option.value ? "is-selected" : "")
+                            }
+                          >
+                            <span className="dashboard-sort-option-copy">
+                              <span className="dashboard-sort-option-title">
+                                {option.label}
+                              </span>
+                              <span className="dashboard-sort-option-detail">
+                                {option.detail}
+                              </span>
+                            </span>
+                            <span className="dashboard-sort-option-mark" aria-hidden="true" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
                   <div className="flex rounded-md border border-[var(--border-control)] bg-[var(--surface)] p-0.5 gap-0.5">
                     <button
                       type="button"
                       onClick={() => setViewMode("grid")}
                       title="Grid view"
+                      data-icon-button
                       className={
                         "rounded p-1.5 cursor-pointer " +
                         (viewMode === "grid"
@@ -505,6 +605,7 @@ export function DashboardPage() {
                       type="button"
                       onClick={() => setViewMode("index")}
                       title="Index list view"
+                      data-icon-button
                       className={
                         "rounded p-1.5 cursor-pointer " +
                         (viewMode === "index"
@@ -523,7 +624,7 @@ export function DashboardPage() {
                   No courses match your search.
                 </div>
               ) : viewMode === "grid" ? (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4 lg:grid-cols-[repeat(auto-fill,minmax(360px,1fr))] lg:gap-5">
                   {filteredCourses.map((course) => {
                     const completed = Number(course.completed_lessons || 0);
                     const pct =
@@ -595,6 +696,7 @@ export function DashboardPage() {
                               <button
                                 onClick={() => handleUnenroll(course.course_id)}
                                 title="Remove from library"
+                                data-icon-button
                                 className="rounded-md border border-[var(--border-control)] bg-[var(--page-bg)] p-2 text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
                               >
                                 <TrashIcon className="h-4 w-4" />
@@ -670,6 +772,7 @@ export function DashboardPage() {
                           <button
                             onClick={() => handleUnenroll(course.course_id)}
                             title="Remove from library"
+                            data-icon-button
                             className="rounded-md p-1.5 text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
                           >
                             <TrashIcon className="h-4 w-4" />

@@ -97,8 +97,8 @@ export function CurriculumSidebar({
           </button>
         </div>
 
-        <div className="h-1.5 w-full rounded-sm bg-[var(--track)] overflow-hidden">
-          <div className="h-full bg-[var(--success)]" style={{ width: pct + "%" }} />
+        <div className="h-1.5 w-full rounded-full bg-[var(--track)] overflow-hidden">
+          <div className="h-full rounded-full bg-[var(--success)] transition-[width] duration-300 ease-out" style={{ width: pct + "%" }} />
         </div>
 
         <div className="relative">
@@ -176,20 +176,21 @@ export function CurriculumSidebar({
                       }}
                       title={isDone ? "Mark incomplete" : "Mark complete"}
                       aria-label={isDone ? "Mark incomplete" : "Mark complete"}
+                      aria-pressed={isDone}
                       className={
-                        "mt-0.5 h-4 w-4 shrink-0 rounded border flex items-center justify-center font-sans text-[9px] cursor-pointer " +
-                        (isDone
-                          ? "border-[var(--success)] bg-[var(--success)] text-[var(--strong-fg)]"
-                          : "border-[var(--border-muted)] bg-[var(--surface)] text-transparent hover:border-[var(--border-focus)]")
+                        "lesson-completion-toggle mt-0.5 shrink-0 " +
+                        (isDone ? "is-complete" : "")
                       }
                     >
-                      {isDone && <CheckIcon className="h-3 w-3" />}
+                      <span className="lesson-completion-box">
+                        {isDone && <CheckIcon className="h-3 w-3" />}
+                      </span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => onSelectLesson(lesson)}
-                      className="flex-1 text-left min-w-0 cursor-pointer"
+                      className="lesson-select flex-1 text-left min-w-0 cursor-pointer"
                     >
                       <p
                         className={
@@ -208,18 +209,13 @@ export function CurriculumSidebar({
                       </p>
 
                       <div className="mt-1.5 flex items-center gap-2.5 font-sans text-xs text-[var(--text-muted)]">
-                        {isActive && (
-                          <span className="text-[var(--accent)] font-medium tracking-wider">
-                            ACTIVE
-                          </span>
-                        )}
                         <span>{formatDuration(lesson.duration_sec)}</span>
                       </div>
 
                       {watchedPct > 0 && (
-                        <div className="mt-1.5 h-1 w-full rounded-sm bg-[var(--border)] overflow-hidden">
+                        <div className="mt-2 h-1 w-full rounded-full bg-[var(--track)] overflow-hidden">
                           <div
-                            className="h-full bg-[var(--accent)]"
+                            className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300 ease-out"
                             style={{ width: watchedPct + "%" }}
                           />
                         </div>

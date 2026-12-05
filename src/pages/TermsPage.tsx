@@ -1,8 +1,10 @@
 import { Link } from "react-router-dom";
 import { ArrowLeftIcon } from "../components/Icons";
-import { ThemePicker } from "../components/ThemePicker";
+import { usePageTitle } from "../hooks/usePageTitle";
 
 export function TermsPage() {
+  usePageTitle("Terms of Service");
+
   return (
     <div className="min-h-screen bg-[var(--page-bg-soft)] text-[var(--text-primary)] px-6 py-12">
       <div className="mx-auto max-w-2xl space-y-8">
@@ -14,14 +16,10 @@ export function TermsPage() {
             <ArrowLeftIcon className="h-3.5 w-3.5" />
             Back
           </Link>
-          <ThemePicker />
         </div>
 
         <header className="border-b border-[var(--border)] pb-6">
           <h1 className="text-3xl font-semibold tracking-tight">Terms of Service</h1>
-          <p className="mt-2 text-xs font-sans text-[var(--text-secondary)]">
-            Effective Date: December 2026
-          </p>
         </header>
 
         <section className="space-y-4 text-sm leading-relaxed text-[var(--text-secondary)]">

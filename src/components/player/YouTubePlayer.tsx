@@ -71,15 +71,17 @@ interface YouTubePlayerProps {
   videoId: string;
   isEmbeddable: boolean;
   startSeconds: number;
+  nextLesson: { title: string; position: number } | null;
   onProgress: (
     currentSec: number,
     durationSec: number,
     forceSave: boolean
   ) => void;
   onEnded: () => void;
+  onPlayNext: () => void;
 }
 
-const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const STORAGE_SPEED_KEY = "coursetube_playback_rate";
 const STORAGE_VOL_KEY = "coursetube_volume";
 
@@ -108,12 +110,21 @@ export const YouTubePlayer = forwardRef<
   YouTubePlayerHandle,
   YouTubePlayerProps
 >(function YouTubePlayer(
-  { videoId, isEmbeddable, startSeconds, onProgress, onEnded },
+  {
+    videoId,
+    isEmbeddable,
+    startSeconds,
+    nextLesson,
+    onProgress,
+    onEnded,
+    onPlayNext,
+  },
   ref
 ) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const iframeHostRef = useRef<HTMLDivElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
+  const speedMenuRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const loadedVideoIdRef = useRef<string | null>(null);
   const uiTickRef = useRef<number | null>(null);
@@ -127,6 +138,7 @@ export const YouTubePlayer = forwardRef<
   const [embedError, setEmbedError] = useState(!isEmbeddable);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
+  const [hasEnded, setHasEnded] = useState(false);
   const [currentTime, setCurrentTime] = useState(Math.floor(startSeconds));
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState(0);
@@ -142,6 +154,8 @@ export const YouTubePlayer = forwardRef<
     return SPEED_OPTIONS.includes(saved) ? saved : 1;
   });
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
+  const [availablePlaybackRates, setAvailablePlaybackRates] =
+    useState<number[]>(SPEED_OPTIONS);
   const [captionsOn, setCaptionsOn] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -158,6 +172,34 @@ export const YouTubePlayer = forwardRef<
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [hoverPct, setHoverPct] = useState(0);
   const [hudBadge, setHudBadge] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!speedMenuOpen) return;
+
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !speedMenuRef.current?.contains(event.target)
+      ) {
+        setSpeedMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSpeedMenuOpen(false);
+        wrapperRef.current
+          ?.querySelector<HTMLButtonElement>(".player-speed-trigger")
+          ?.focus();
+      }
+    };
+
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [speedMenuOpen]);
 
   const flashHud = useCallback((label: string) => {
     setHudBadge(label);
@@ -251,6 +293,14 @@ export const YouTubePlayer = forwardRef<
     }
   }, [ready, flashHud]);
 
+  const replay = useCallback(() => {
+    const player = playerRef.current;
+    if (!player || !ready) return;
+    setHasEnded(false);
+    player.seekTo(0, true);
+    player.playVideo();
+  }, [ready]);
+
   const skipBy = useCallback(
     (delta: number) => {
       const p = playerRef.current;
@@ -300,6 +350,7 @@ export const YouTubePlayer = forwardRef<
 
   const applySpeed = useCallback(
     (rate: number) => {
+      if (!availablePlaybackRates.includes(rate)) return;
       setPlaybackRateState(rate);
       localStorage.setItem(STORAGE_SPEED_KEY, String(rate));
       setSpeedMenuOpen(false);
@@ -309,7 +360,7 @@ export const YouTubePlayer = forwardRef<
       }
       flashHud(rate + "X");
     },
-    [ready, flashHud]
+    [ready, availablePlaybackRates, flashHud]
   );
 
   const toggleCaptions = useCallback(() => {
@@ -381,6 +432,7 @@ export const YouTubePlayer = forwardRef<
     setEmbedError(!isEmbeddable);
     setLoopA(null);
     setLoopB(null);
+    setHasEnded(false);
     setCurrentTime(Math.floor(startSeconds));
     setBuffered(0);
 
@@ -433,8 +485,20 @@ export const YouTubePlayer = forwardRef<
             setReady(true);
             setIsBuffering(false);
             setDuration(p.getDuration() || 0);
+            let selectedRate = playbackRate;
+            const supportedRates = p.getAvailablePlaybackRates();
+            if (supportedRates.length > 0) {
+              setAvailablePlaybackRates(supportedRates);
+              if (!supportedRates.includes(playbackRate)) {
+                selectedRate = supportedRates.includes(1)
+                  ? 1
+                  : supportedRates[0];
+                setPlaybackRateState(selectedRate);
+                localStorage.setItem(STORAGE_SPEED_KEY, String(selectedRate));
+              }
+            }
             p.setVolume(volume);
-            p.setPlaybackRate(playbackRate);
+            p.setPlaybackRate(selectedRate);
           },
           onStateChange: (event: { data: number }) => {
             const state = event.data;
@@ -442,12 +506,17 @@ export const YouTubePlayer = forwardRef<
             if (!YTState) return;
 
             if (state === YTState.PLAYING) {
+              setHasEnded(false);
               setIsPlaying(true);
               setIsBuffering(false);
               const p = playerRef.current;
               if (p) {
                 const dur = p.getDuration() || 0;
                 if (dur > 0) setDuration(dur);
+                const supportedRates = p.getAvailablePlaybackRates();
+                if (supportedRates.length > 0) {
+                  setAvailablePlaybackRates(supportedRates);
+                }
               }
               startTimers();
             } else if (state === YTState.PAUSED) {
@@ -469,6 +538,7 @@ export const YouTubePlayer = forwardRef<
             } else if (state === YTState.ENDED) {
               setIsPlaying(false);
               setIsBuffering(false);
+              setHasEnded(true);
               stopTimers();
               callbacksRef.current.onEnded();
             }
@@ -548,15 +618,15 @@ export const YouTubePlayer = forwardRef<
         toggleCaptions();
       } else if (e.key === ">") {
         e.preventDefault();
-        const idx = SPEED_OPTIONS.indexOf(playbackRate);
-        if (idx >= 0 && idx < SPEED_OPTIONS.length - 1) {
-          applySpeed(SPEED_OPTIONS[idx + 1]);
+        const idx = availablePlaybackRates.indexOf(playbackRate);
+        if (idx >= 0 && idx < availablePlaybackRates.length - 1) {
+          applySpeed(availablePlaybackRates[idx + 1]);
         }
       } else if (e.key === "<") {
         e.preventDefault();
-        const idx = SPEED_OPTIONS.indexOf(playbackRate);
+        const idx = availablePlaybackRates.indexOf(playbackRate);
         if (idx > 0) {
-          applySpeed(SPEED_OPTIONS[idx - 1]);
+          applySpeed(availablePlaybackRates[idx - 1]);
         }
       } else if (/^[0-9]$/.test(e.key) && duration > 0) {
         e.preventDefault();
@@ -578,6 +648,7 @@ export const YouTubePlayer = forwardRef<
     toggleFullscreen,
     toggleCaptions,
     playbackRate,
+    availablePlaybackRates,
     applySpeed,
     duration,
     seekToTime,
@@ -655,7 +726,7 @@ export const YouTubePlayer = forwardRef<
     <div
       ref={wrapperRef}
       className={
-        "border border-[#141312] bg-[#141312] select-none flex flex-col overflow-hidden " +
+        "youtube-player-shell select-none flex flex-col overflow-hidden " +
         (isFullscreen
           ? "h-screen w-screen rounded-none"
           : "mx-auto w-full max-w-[1080px] rounded-lg")
@@ -672,17 +743,35 @@ export const YouTubePlayer = forwardRef<
         <div
           onClick={togglePlay}
           onDoubleClick={toggleFullscreen}
-          className="absolute inset-0 z-10 cursor-pointer flex items-center justify-center"
+          className={
+            "youtube-player-overlay absolute inset-0 z-10 flex items-center justify-center " +
+            (hasEnded ? "pointer-events-none" : "cursor-pointer")
+          }
         >
           {!isPlaying && ready && !isBuffering && (
-            <div className="flex h-14 w-14 items-center justify-center rounded-lg border border-[#F8F6F1] bg-[#141312]/90 text-[#F8F6F1]">
+            <button
+              type="button"
+              aria-label="Play video"
+              onClick={(event) => {
+                event.stopPropagation();
+                togglePlay();
+              }}
+              className="youtube-play-button flex h-16 w-16 items-center justify-center rounded-full border border-[#F8F6F1] bg-[#141312]/90 text-[#F8F6F1]"
+            >
               <PlayIcon className="h-6 w-6 ml-0.5" />
-            </div>
+            </button>
           )}
 
           {isBuffering && (
-            <div className="rounded-md border border-[#3A3733] bg-[#141312] px-3 py-1.5 font-sans text-xs uppercase tracking-[0.16em] text-[#D8D3C8]">
-              {ready ? "Buffering..." : "Loading Stream..."}
+            <div
+              className="player-loading-indicator"
+              role="status"
+              aria-label={ready ? "Buffering video" : "Loading video"}
+            >
+              <span className="loading-spinner" aria-hidden="true" />
+              <span className="sr-only">
+                {ready ? "Buffering video" : "Loading video"}
+              </span>
             </div>
           )}
 
@@ -692,10 +781,52 @@ export const YouTubePlayer = forwardRef<
             </div>
           )}
         </div>
+
+        {hasEnded && (
+          <div className="youtube-end-screen absolute inset-0 z-20 flex items-end p-4 sm:p-6">
+            <div className="youtube-end-card pointer-events-auto w-full max-w-md rounded-xl border border-white/15 p-4 sm:p-5">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/65">
+                Lesson complete
+              </p>
+              {nextLesson ? (
+                <>
+                  <p className="mt-2 text-sm font-medium text-white/75">
+                    Up next · Lesson {nextLesson.position}
+                  </p>
+                  <h3 className="mt-1 line-clamp-2 text-base font-semibold leading-snug text-white sm:text-lg">
+                    {nextLesson.title}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={onPlayNext}
+                    className="youtube-next-button mt-4 inline-flex min-h-10 items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold"
+                  >
+                    <PlayIcon className="h-4 w-4" />
+                    Play next lesson
+                  </button>
+                </>
+              ) : (
+                <>
+                  <h3 className="mt-2 text-base font-semibold text-white sm:text-lg">
+                    You’ve reached the end of this course
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={replay}
+                    className="youtube-next-button mt-4 inline-flex min-h-10 items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold"
+                  >
+                    <PlayIcon className="h-4 w-4" />
+                    Replay lesson
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Control Deck */}
-      <div className="bg-[#141312] text-[#F2EFE9] border-t border-[#2B2825] px-3 sm:px-4 pt-2.5 pb-3 space-y-2.5">
+      <div className="player-control-deck bg-[#141312] text-[#F2EFE9] border-t border-[#2B2825] px-3 sm:px-4 pt-2.5 pb-3 space-y-2.5">
         <div
           ref={timelineRef}
           onPointerDown={handleTimelinePointerDown}
@@ -713,9 +844,9 @@ export const YouTubePlayer = forwardRef<
             </div>
           )}
 
-          <div className="relative h-1.5 w-full rounded-sm bg-[#2E2B28]">
+          <div className="player-timeline relative h-1.5 w-full rounded-sm bg-[#2E2B28]">
             <div
-              className="absolute inset-y-0 left-0 rounded-sm bg-[#524E47]"
+              className="player-timeline-buffer absolute inset-y-0 left-0 rounded-sm bg-[#524E47]"
               style={{ width: bufferedPct + "%" }}
             />
 
@@ -730,7 +861,7 @@ export const YouTubePlayer = forwardRef<
             )}
 
             <div
-              className="absolute inset-y-0 left-0 rounded-sm bg-[#B84A27]"
+              className="player-timeline-played absolute inset-y-0 left-0 rounded-sm bg-[#B84A27]"
               style={{ width: playedPct + "%" }}
             />
 
@@ -749,7 +880,7 @@ export const YouTubePlayer = forwardRef<
 
             <div
               className={
-                "absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-sm bg-[#F8F6F1] " +
+                "player-timeline-thumb absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-sm bg-[#F8F6F1] " +
                 (isScrubbing ? "h-4 w-2" : "h-3 w-1.5")
               }
               style={{ left: playedPct + "%" }}
@@ -764,7 +895,7 @@ export const YouTubePlayer = forwardRef<
               onClick={togglePlay}
               disabled={!ready}
               title={isPlaying ? "Pause (Space)" : "Play (Space)"}
-              className="flex h-7 w-7 items-center justify-center rounded-md border border-[#3A3733] bg-[#1F1D1B] text-[#F8F6F1] hover:border-[#F8F6F1] disabled:opacity-40 cursor-pointer"
+              className="player-icon-button flex h-7 w-7 items-center justify-center rounded-md border border-[#3A3733] bg-[#1F1D1B] text-[#F8F6F1] hover:border-[#F8F6F1] disabled:opacity-40 cursor-pointer"
             >
               {isPlaying ? (
                 <PauseIcon className="h-3.5 w-3.5" />
@@ -806,7 +937,7 @@ export const YouTubePlayer = forwardRef<
                 type="button"
                 onClick={toggleMute}
                 title="Mute / Unmute (M)"
-                className="rounded p-1 text-[#C9C3B8] hover:text-[#F8F6F1] cursor-pointer"
+                className="player-icon-button rounded p-1 text-[#C9C3B8] hover:text-[#F8F6F1] cursor-pointer"
               >
                 {isMuted || volume === 0 ? (
                   <VolumeMuteIcon className="h-4 w-4" />
@@ -862,33 +993,50 @@ export const YouTubePlayer = forwardRef<
               CC
             </button>
 
-            <div className="relative">
+            <div className="relative" ref={speedMenuRef}>
               <button
                 type="button"
                 onClick={() => setSpeedMenuOpen((v) => !v)}
                 title="Playback Speed (< / >)"
-                className="rounded-md border border-[#3A3733] bg-[#1F1D1B] px-2 py-1 font-sans text-xs text-[#F8F6F1] hover:border-[#F8F6F1] cursor-pointer min-w-[44px]"
+                disabled={!ready}
+                aria-label="Playback speed"
+                aria-haspopup="true"
+                aria-expanded={speedMenuOpen}
+                aria-controls="player-speed-menu"
+                className="player-speed-trigger min-w-[54px] rounded-md border px-2.5 py-1.5 font-sans text-xs font-medium cursor-pointer"
               >
                 {playbackRate}x
               </button>
 
               {speedMenuOpen && (
-                <div className="absolute right-0 bottom-9 z-30 w-24 rounded-md border border-[#3A3733] bg-[#141312] p-1 space-y-0.5">
-                  {SPEED_OPTIONS.map((rate) => (
-                    <button
-                      key={rate}
-                      type="button"
-                      onClick={() => applySpeed(rate)}
-                      className={
-                        "w-full rounded px-2.5 py-1.5 text-left font-sans text-xs cursor-pointer " +
-                        (rate === playbackRate
-                          ? "bg-[#B84A27] text-[#F8F6F1]"
-                          : "text-[#D8D3C8] hover:bg-[#262320]")
-                      }
-                    >
-                      {rate}x {rate === 1 ? "(Std)" : ""}
-                    </button>
-                  ))}
+                <div
+                  id="player-speed-menu"
+                  className="player-speed-menu absolute left-0 bottom-[calc(100%+10px)] z-30 w-56 rounded-xl border p-2 shadow-xl"
+                  role="group"
+                  aria-label="Playback speed options"
+                >
+                  <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Playback speed
+                  </p>
+                  <div className="grid grid-cols-2 gap-1">
+                    {availablePlaybackRates.map((rate) => (
+                      <button
+                        key={rate}
+                        type="button"
+                        aria-pressed={rate === playbackRate}
+                        onClick={() => applySpeed(rate)}
+                        className={
+                          "player-speed-option rounded-lg px-2.5 py-2 text-left text-xs font-medium " +
+                          (rate === playbackRate ? "is-selected" : "")
+                        }
+                      >
+                        <span>{rate}x</span>
+                        {rate === 1 && (
+                          <span className="font-normal opacity-70">Normal</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -898,7 +1046,7 @@ export const YouTubePlayer = forwardRef<
               target="_blank"
               rel="noreferrer"
               title="Open on YouTube"
-              className="hidden sm:flex h-7 w-7 items-center justify-center rounded-md border border-[#3A3733] bg-[#1F1D1B] text-[#C9C3B8] hover:border-[#F8F6F1] hover:text-[#F8F6F1]"
+              className="player-icon-link hidden sm:flex h-7 w-7 items-center justify-center rounded-md border border-[#3A3733] bg-[#1F1D1B] text-[#C9C3B8] hover:border-[#F8F6F1] hover:text-[#F8F6F1]"
             >
               <ExternalIcon className="h-3.5 w-3.5" />
             </a>
@@ -907,7 +1055,7 @@ export const YouTubePlayer = forwardRef<
               type="button"
               onClick={toggleFullscreen}
               title="Fullscreen (F)"
-              className="flex h-7 w-7 items-center justify-center rounded-md border border-[#3A3733] bg-[#1F1D1B] text-[#F8F6F1] hover:border-[#F8F6F1] cursor-pointer"
+              className="player-icon-button flex h-7 w-7 items-center justify-center rounded-md border border-[#3A3733] bg-[#1F1D1B] text-[#F8F6F1] hover:border-[#F8F6F1] cursor-pointer"
             >
               {isFullscreen ? (
                 <ExitFullscreenIcon className="h-3.5 w-3.5" />

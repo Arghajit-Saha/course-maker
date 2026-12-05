@@ -255,6 +255,7 @@ export const NotesPanel = forwardRef<NotesPanelHandle, NotesPanelProps>(
                         setEditDraft(note.content_markdown);
                       }}
                       title="Edit note"
+                      data-icon-button
                       className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <EditIcon className="h-3.5 w-3.5" />
@@ -263,6 +264,7 @@ export const NotesPanel = forwardRef<NotesPanelHandle, NotesPanelProps>(
                       type="button"
                       onClick={() => handleDelete(note.id)}
                       title="Delete note"
+                      data-icon-button
                       className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
                     >
                       <TrashIcon className="h-3.5 w-3.5" />

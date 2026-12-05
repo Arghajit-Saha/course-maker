@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
+import { importPlaylist } from "../lib/importPlaylist";
 import { useAuth } from "../context/AuthContext";
 import { formatDuration } from "../lib/format";
 import {
@@ -9,7 +10,6 @@ import {
   SidebarIcon,
 } from "../components/Icons";
 import { WorkspaceSkeleton } from "../components/Skeleton";
-import { ThemePicker } from "../components/ThemePicker";
 import {
   YouTubePlayer,
   type YouTubePlayerHandle,
@@ -20,6 +20,7 @@ import {
   type NotesPanelHandle,
 } from "../components/course/NotesPanel";
 import type { Course, Lesson, LessonProgress } from "../types";
+import { usePageTitle } from "../hooks/usePageTitle";
 
 export function CourseWorkspacePage() {
   const { courseId } = useParams<{ courseId: string }>();
@@ -42,8 +43,9 @@ export function CourseWorkspacePage() {
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [autoAdvance, setAutoAdvance] = useState(true);
   const [activeTab, setActiveTab] = useState<"notes" | "overview">("notes");
+
+  usePageTitle(course?.title || "Course");
 
   const loadWorkspace = useCallback(async () => {
     if (!courseId || !userId) return;
@@ -206,16 +208,7 @@ export function CourseWorkspacePage() {
   const handleEnded = useCallback(() => {
     if (!activeLesson) return;
     upsertProgress(activeLesson.id, activeLesson.duration_sec, true);
-    if (autoAdvance && nextLesson) {
-      handleSelectLesson(nextLesson);
-    }
-  }, [
-    activeLesson,
-    autoAdvance,
-    nextLesson,
-    upsertProgress,
-    handleSelectLesson,
-  ]);
+  }, [activeLesson, upsertProgress]);
 
   const handleToggleComplete = useCallback(
     (lesson: Lesson) => {
@@ -269,17 +262,7 @@ export function CourseWorkspacePage() {
     setSyncing(true);
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke(
-        "import-playlist",
-        {
-          body: {
-            playlistUrl: course.youtube_playlist_id,
-            forceSync: true,
-          },
-        }
-      );
-      if (fnErr) throw new Error(fnErr.message);
-      if (data?.error) throw new Error(data.error);
+      await importPlaylist(course.youtube_playlist_id, true);
       await loadWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to sync playlist");
@@ -356,36 +339,23 @@ export function CourseWorkspacePage() {
 
   return (
     <div className="min-h-screen lg:h-screen flex flex-col bg-[var(--page-bg)] text-[var(--text-primary)] lg:overflow-hidden">
-      <header className="h-14 shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-4 sm:px-6 flex items-center justify-between gap-4">
+      <header className="h-20 shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-5 sm:px-6 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <Link
             to="/dashboard"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border-control)] bg-[var(--page-bg)] text-[var(--text-primary)] hover:border-[var(--border-focus)]"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border-control)] bg-[var(--surface-strong)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
             title="Back to Library"
           >
             <ArrowLeftIcon className="h-4 w-4" />
           </Link>
           <div className="min-w-0">
-            <h1 className="text-sm sm:text-base font-medium text-[var(--text-primary)] truncate">
+            <h1 className="text-sm sm:text-base font-semibold text-[var(--text-primary)] truncate">
               {course.title}
             </h1>
-            <p className="font-sans text-xs text-[var(--text-muted)] truncate">
-              {course.channel_name}
-            </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
-          <ThemePicker />
-          <label className="hidden sm:flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={autoAdvance}
-              onChange={(e) => setAutoAdvance(e.target.checked)}
-              className="accent-[var(--strong-bg)] rounded"
-            />
-            Auto-next
-          </label>
           <button
             onClick={() => setSidebarOpen((v) => !v)}
             title="Toggle syllabus (T)"
@@ -407,7 +377,7 @@ export function CourseWorkspacePage() {
             : "grid-cols-1")
         }
       >
-        <div className="lg:overflow-y-auto px-4 sm:px-6 lg:px-8 py-5">
+        <div className="lg:overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
           <div className="w-full space-y-6">
             {error && (
               <div className="rounded-md border border-[var(--accent)] bg-[var(--danger-soft)] px-4 py-2.5 text-xs text-[var(--danger-text)]">
@@ -420,22 +390,29 @@ export function CourseWorkspacePage() {
               videoId={activeLesson.youtube_video_id}
               isEmbeddable={activeLesson.is_embeddable}
               startSeconds={startSeconds}
+              nextLesson={
+                nextLesson
+                  ? { title: nextLesson.title, position: nextLesson.position }
+                  : null
+              }
               onProgress={handleProgress}
               onEnded={handleEnded}
+              onPlayNext={() => {
+                if (nextLesson) handleSelectLesson(nextLesson);
+              }}
             />
 
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[var(--border)] pb-5">
               <div className="min-w-0 space-y-1">
-                <p className="font-sans text-xs uppercase tracking-[0.14em] text-[var(--accent)]">
-                  Lesson {String(activeLesson.position).padStart(2, "0")} /{" "}
-                  {String(lessons.length).padStart(2, "0")}
-                  {activeLesson.module_name
-                    ? " / " + activeLesson.module_name
-                    : ""}
-                </p>
                 <h2 className="text-xl sm:text-2xl font-medium text-[var(--text-primary)] leading-snug">
                   {activeLesson.title}
                 </h2>
+                <p className="font-sans text-sm text-[var(--text-muted)]">
+                  Lesson {activeLesson.position} of {lessons.length}
+                  {activeLesson.module_name
+                    ? " · " + activeLesson.module_name
+                    : ""}
+                </p>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
